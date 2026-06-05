@@ -1,0 +1,4 @@
+onnxruntime
+numpy
+tokenizers
+cached_path

@@ -1,0 +1,9 @@
+{
+    "guid": "66c132b7-e691-4c9b-b36d-45826a5bc9fa",
+    "name": "COVAS:NEXT Plugin Granite Embedding",
+    "version": "0.0.1",
+    "author": "lucaelin",
+    "repository": "https://github.com/COVAS-Labs/plugin-granite-embedding",
+    "description": "Run embeddings locally using IBM Granite multilingual q8 ONNX",
+    "entrypoint": "cn-plugin-granite-embedding.py"
+}

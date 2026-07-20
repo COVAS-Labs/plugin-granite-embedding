@@ -13,26 +13,45 @@ from tokenizers import Tokenizer
 from lib.Logger import log
 from lib.PluginBase import PluginBase, PluginManifest
 from lib.PluginHelper import EmbeddingModel
-from lib.PluginSettingDefinitions import ModelProviderDefinition, ParagraphSetting, PluginSettings, SettingsGrid
+from lib.PluginSettingDefinitions import ModelProviderDefinition, ParagraphSetting, PluginSettings, SelectOption, SelectSetting, SettingsGrid
+
+
+def _discover_model_files(model_dir: str) -> list[str]:
+    preferred = [
+        os.path.join("onnx", "model_quint8_avx2.onnx"),
+        "model_quint8_avx2.onnx",
+        os.path.join("onnx", "model.onnx"),
+        "model.onnx",
+    ]
+    model_files: list[str] = []
+    for relative_dir in ("", "onnx"):
+        directory = os.path.join(model_dir, relative_dir)
+        try:
+            filenames = os.listdir(directory)
+        except OSError:
+            continue
+        for filename in filenames:
+            if filename.lower().endswith(".onnx"):
+                model_files.append(os.path.join(relative_dir, filename) if relative_dir else filename)
+
+    return sorted(set(model_files), key=lambda path: (preferred.index(path) if path in preferred else len(preferred), path))
 
 
 class GraniteEmbeddingModel(EmbeddingModel):
-    def __init__(self, model_dir: str):
+    def __init__(self, model_dir: str, model_file: str | None = None):
         super().__init__("granite-embedding")
         self.model_dir = model_dir
+        self.model_file = model_file
         self._session = None
         self._tokenizer = None
         self._max_length = None
 
     def _find_onnx_path(self) -> str:
-        candidates = [
-            os.path.join(self.model_dir, "onnx", "model_quint8_avx2.onnx"),
-            os.path.join(self.model_dir, "model_quint8_avx2.onnx"),
-            os.path.join(self.model_dir, "onnx", "model.onnx"),
-        ]
-        for candidate in candidates:
-            if os.path.exists(candidate):
-                return candidate
+        model_files = _discover_model_files(self.model_dir)
+        if self.model_file in model_files:
+            return os.path.join(self.model_dir, self.model_file)
+        if model_files:
+            return os.path.join(self.model_dir, model_files[0])
         raise ValueError(f"ONNX model file not found in {self.model_dir}")
 
     def _get_model(self):
@@ -108,16 +127,44 @@ class GraniteEmbeddingModel(EmbeddingModel):
 class GraniteEmbeddingPlugin(PluginBase):
     def __init__(self, plugin_manifest: PluginManifest):
         super().__init__(plugin_manifest)
+        model_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
+        model_files = _discover_model_files(model_dir)
+        provider_settings = []
+        if len(model_files) > 1:
+            provider_settings.append(
+                SettingsGrid(
+                    key="model",
+                    label="Model",
+                    fields=[
+                        SelectSetting(
+                            key="model_file",
+                            label="Model format",
+                            type="select",
+                            readonly=False,
+                            placeholder=None,
+                            default_value=model_files[0],
+                            select_options=[
+                                SelectOption(key=model_file, label=model_file, value=model_file, disabled=False)
+                                for model_file in model_files
+                            ],
+                            multi_select=False,
+                        )
+                    ],
+                )
+            )
         self.settings_config = PluginSettings(
             key="Granite Embedding",
             label="Granite Embedding",
             icon="memory",
             grids=[SettingsGrid(key="general", label="General", fields=[ParagraphSetting(key="info_text", label=None, type="paragraph", readonly=False, placeholder=None, content="Provides local q8 IBM Granite embeddings.")])],
         )
-        self.model_providers = [ModelProviderDefinition(kind="embedding", id="granite-embedding", label="Granite Embedding (q8)", settings_config=[])]
+        self.model_providers = [ModelProviderDefinition(kind="embedding", id="granite-embedding", label="Granite (Local)", settings_config=provider_settings)]
 
     @override
     def create_model(self, provider_id: str, settings: dict[str, Any]) -> EmbeddingModel:
         if provider_id == "granite-embedding":
-            return GraniteEmbeddingModel(model_dir=os.path.join(os.path.dirname(os.path.abspath(__file__)), "model"))
+            model_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
+            model_files = _discover_model_files(model_dir)
+            model_file = str(settings.get("model_file", model_files[0] if model_files else ""))
+            return GraniteEmbeddingModel(model_dir=model_dir, model_file=model_file)
         raise ValueError(f"Unknown Granite provider: {provider_id}")

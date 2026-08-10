@@ -16,7 +16,29 @@ from lib.PluginHelper import EmbeddingModel
 from lib.PluginSettingDefinitions import ModelProviderDefinition, NumericalSetting, ParagraphSetting, PluginSettings, SelectOption, SelectSetting, SettingsGrid
 
 
-DEFAULT_ONNX_THREADS = max(1, (os.cpu_count() or 1) // 2)
+DEFAULT_ONNX_THREADS = min(4, max(1, (os.cpu_count() or 1) // 2))
+SETTINGS_SCHEMA_VERSION = 1
+
+
+def _migrate_settings(settings: dict[str, Any], from_version: int) -> None:
+    if from_version == 0:
+        try:
+            if int(settings.get("onnx_threads", DEFAULT_ONNX_THREADS)) > 4:
+                settings["onnx_threads"] = 4
+        except (TypeError, ValueError):
+            pass
+
+
+def _apply_pending_migrations(settings: dict[str, Any]) -> None:
+    try:
+        version = int(settings.get("settings_version", 0))
+    except (TypeError, ValueError):
+        version = 0
+
+    while version < SETTINGS_SCHEMA_VERSION:
+        _migrate_settings(settings, version)
+        version += 1
+        settings["settings_version"] = version
 
 
 def _discover_model_files(model_dir: str) -> list[str]:
@@ -127,6 +149,8 @@ class GraniteEmbeddingModel(EmbeddingModel):
 
 
 class GraniteEmbeddingPlugin(PluginBase):
+    settings_schema_version = SETTINGS_SCHEMA_VERSION
+
     def __init__(self, plugin_manifest: PluginManifest):
         super().__init__(plugin_manifest)
         model_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
@@ -158,7 +182,9 @@ class GraniteEmbeddingPlugin(PluginBase):
             SettingsGrid(
                 key="performance",
                 label="Performance",
-                fields=[NumericalSetting(key="onnx_threads", label="CPU Threads", type="number", readonly=False, placeholder=str(DEFAULT_ONNX_THREADS), default_value=DEFAULT_ONNX_THREADS, min_value=1, max_value=max(1, os.cpu_count() or 1), step=1)],
+                fields=[
+                    NumericalSetting(key="onnx_threads", label="CPU Threads", type="number", readonly=False, placeholder=str(DEFAULT_ONNX_THREADS), default_value=DEFAULT_ONNX_THREADS, min_value=1, max_value=max(1, os.cpu_count() or 1), step=1),
+                ],
             )
         )
         self.settings_config = PluginSettings(
@@ -170,8 +196,13 @@ class GraniteEmbeddingPlugin(PluginBase):
         self.model_providers = [ModelProviderDefinition(kind="embedding", id="granite-embedding", label="Granite (Local)", settings_config=provider_settings)]
 
     @override
+    def migrate_settings(self, settings: dict[str, Any], from_version: int) -> None:
+        _migrate_settings(settings, from_version)
+
+    @override
     def create_model(self, provider_id: str, settings: dict[str, Any]) -> EmbeddingModel:
         if provider_id == "granite-embedding":
+            _apply_pending_migrations(settings)
             model_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "model")
             model_files = _discover_model_files(model_dir)
             model_file = str(settings.get("model_file", model_files[0] if model_files else ""))

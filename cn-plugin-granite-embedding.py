@@ -5,6 +5,7 @@ Granite Embedding plugin for COVAS:NEXT.
 from typing import Any, List, override
 import json
 import os
+import threading
 
 import numpy as np
 import onnxruntime
@@ -71,6 +72,14 @@ class GraniteEmbeddingModel(EmbeddingModel):
         self._session = None
         self._tokenizer = None
         self._max_length = None
+        threading.Thread(target=self._warmup, name="granite-embedding-warmup", daemon=True).start()
+
+    def _warmup(self) -> None:
+        try:
+            self.create_embedding("warmup")
+            log("info", "Granite embedding warmup complete")
+        except Exception as exc:
+            log("warning", f"Granite embedding warmup failed: {exc}")
 
     def _find_onnx_path(self) -> str:
         model_files = _discover_model_files(self.model_dir)
